@@ -31,7 +31,7 @@ system resources and provide a quick overview of server health.
 
 1. Clone the repository:
 
-   git clone YOUR_REPOSITORY_URL
+   git clone https://github.com/ship824/linux-server-healthcheck.git
 
 2. Navigate into the project directory:
 
