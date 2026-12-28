@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 15s
+scrape_configs:
+  # The app reports the latest reading of every server
+  - job_name: health-agent
+    static_configs:
+      - targets: ["app:8000"]
