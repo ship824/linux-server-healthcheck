@@ -23,7 +23,7 @@ _baselines: dict[int, tuple[float, anomaly.Baseline]] = {}
 _guard = threading.Lock()
 
 
-def _lock(server_id: int) -> threading.Lock:
+def lock(server_id: int) -> threading.Lock:
     with _guard:
         return _locks.setdefault(server_id, threading.Lock())
 
@@ -60,7 +60,7 @@ def _sample(server_id: int, d: dict) -> Sample:
 
 def check(server_id: int, investigate: bool = True) -> bool:
     """One full health check of one server. Returns False if the server could not be reached."""
-    with _lock(server_id):
+    with lock(server_id):
         with Session() as db:
             server = db.get(Server, server_id)
             if not server:
@@ -142,6 +142,18 @@ def start() -> None:
     threading.Thread(target=_loop, daemon=True, name="scheduler").start()
 
 
+def reset_demo(db, server: Server) -> None:
+    """Give a practice server three fresh hours of ordinary history, so that learned detection works however old it is."""
+    db.execute(delete(Sample).where(Sample.server_id == server.id))
+    db.execute(delete(KnownProcess).where(KnownProcess.server_id == server.id))
+    rnd = random.Random(server.name)
+    db.add_all(Sample(server_id=server.id, at=now() - timedelta(minutes=180 - i), **demo.history_row(server.name, rnd)) for i in range(180))
+    db.add_all(KnownProcess(server_id=server.id, name=n) for n in demo.names(server.name))
+    for a in db.scalars(select(Anomaly).where(Anomaly.server_id == server.id, Anomaly.resolved_at.is_(None))):
+        a.resolved_at = now()
+    forget(server.id)
+
+
 def add_demo() -> None:
     """Practice servers arrive with three hours of ordinary history, so detection works straight away."""
     with Session() as db:
@@ -153,9 +165,7 @@ def add_demo() -> None:
             server = Server(name=name, kind="demo", host="simulated", username="")
             db.add(server)
             db.flush()
-            rnd = random.Random(name)
-            db.add_all(Sample(server_id=server.id, at=now() - timedelta(minutes=180 - i), **demo.history_row(name, rnd)) for i in range(180))
-            db.add_all(KnownProcess(server_id=server.id, name=n) for n in demo.names(name))
+            reset_demo(db, server)
             ids.append(server.id)
         db.commit()
     list(_pool.map(check, ids))
