@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import agent, anomaly, collector, llm, metrics, monitor
-from .db import Anomaly, KnownProcess, Report, Sample, Server, Session, encrypt, get_settings, init_db, now, save_settings
+from .db import Anomaly, Report, Sample, Server, Session, encrypt, get_settings, init_db, now, save_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -238,18 +238,12 @@ def remove_demo():
 
 @app.post("/api/servers/{server_id}/fault")
 def simulate(server_id: int, body: FaultIn):
-    with Session() as db:
+    with monitor.lock(server_id), Session() as db:  # wait for a running check to finish first
         server = _find(db, server_id)
         if server.kind != "demo":
             raise HTTPException(400, "Problems can only be simulated on practice servers.")
         server.fault = {"kind": body.kind} if body.kind else None
-        if not body.kind:  # start clean, so that the practice server is healthy again at once
-            for a in db.scalars(select(Anomaly).where(Anomaly.server_id == server_id, Anomaly.resolved_at.is_(None))):
-                a.resolved_at = now()
-            for s in db.scalars(select(Sample).where(Sample.server_id == server_id, Sample.unusual)):
-                db.delete(s)
-        for k in db.scalars(select(KnownProcess).where(KnownProcess.server_id == server_id, KnownProcess.first_seen.is_not(None))):
-            db.delete(k)
+        monitor.reset_demo(db, server)
         db.commit()
     monitor.check(server_id)
     return {"ok": True}
