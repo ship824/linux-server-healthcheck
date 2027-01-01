@@ -52,21 +52,25 @@ function Row({ s }) {
 }
 
 function Practice({ servers, reload }) {
-  const [id, setId] = useState(servers[0].id);
+  // Your own servers are listed too. Their practice copies are reached through them, so the copies are not listed twice.
+  const own = servers.filter((s) => s.kind !== "demo");
+  const copies = own.map((s) => `${s.name.slice(0, 69)} (practice)`);
+  const choices = servers.filter((s) => !copies.includes(s.name));
+  const [id, setId] = useState(choices[0].id);
   const [kind, setKind] = useState("cpu");
-  const chosen = servers.find((s) => s.id === id) ?? servers[0];
+  const chosen = choices.find((s) => s.id === id) ?? choices[0];
   const active = servers.filter((s) => s.fault);
   const set = async (server, value) => { await api(`/servers/${server.id}/fault`, "POST", { kind: value }); await reload(); };
   return (
     <section className="practice">
       <h2>Try it on a practice server</h2>
-      <p>Cause a pretend problem and watch the agent spot it and explain it. Nothing real is affected.</p>
+      <p>Cause a pretend problem and watch the agent spot it and explain it. Nothing real is affected: if you choose one of your own servers, a practice copy of it is used.</p>
       <div className="line">
         <label>Problem<select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(FAULTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-        <label>Server<select value={chosen.id} onChange={(e) => setId(+e.target.value)}>{servers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <label>Server<select value={chosen.id} onChange={(e) => setId(+e.target.value)}>{choices.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <ActionButton busy="Causing it…" run={() => set(chosen, kind)}>Cause this problem</ActionButton>
         {active.length > 0 && <ActionButton busy="Fixing…" run={async () => { for (const s of active) await set(s, null); }}>Fix all pretend problems</ActionButton>}
-        <ActionButton className="quiet" busy="Removing…" run={async () => { await api("/demo", "DELETE"); await reload(); }}>Remove practice servers</ActionButton>
+        {servers.some((s) => s.kind === "demo") && <ActionButton className="quiet" busy="Removing…" run={async () => { await api("/demo", "DELETE"); await reload(); }}>Remove practice servers</ActionButton>}
       </div>
     </section>
   );
@@ -74,7 +78,6 @@ function Practice({ servers, reload }) {
 
 export default function Home({ data, reload, onAdd }) {
   const { servers, every_seconds: every } = data;
-  const demo = servers.filter((s) => s.kind === "demo");
   const addPractice = async () => { await api("/demo", "POST"); await reload(); };
 
   if (!servers.length) return (
@@ -111,7 +114,7 @@ export default function Home({ data, reload, onAdd }) {
           Still learning what is normal for {learning.map((s) => `${s.name} (${s.learning.have} of ${s.learning.need} checks)`).join(", ")}. Until then, only clear problems such as a nearly full disk are reported.
         </p>
       )}
-      {demo.length > 0 ? <Practice servers={demo} reload={reload} /> : null}
+      <Practice servers={servers} reload={reload} />
     </>
   );
 }
