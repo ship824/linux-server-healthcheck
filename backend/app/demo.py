@@ -13,8 +13,13 @@ PROFILES = {
 FAULTS = ("cpu", "memory", "disk", "network", "process")
 
 
+def profile(name: str) -> dict:
+    """A practice copy of one of your own servers behaves like an ordinary web server."""
+    return PROFILES.get(name, PROFILES["demo-web"])
+
+
 def _numbers(name: str, fault: str | None, rnd: random.Random) -> dict:
-    p = PROFILES[name]
+    p = profile(name)
     n = {"cpu": max(1, rnd.gauss(p["cpu"], 2.2)), "mem": rnd.gauss(p["used"], 0.9), "rx": p["rx"] * rnd.uniform(.6, 1.5),
          "tx": p["tx"] * rnd.uniform(.6, 1.5), "disk": p["disk"][1] + rnd.uniform(-.05, .05), "procs": p["procs"] + rnd.randint(-5, 5)}
     if fault == "cpu":
@@ -33,18 +38,18 @@ def _numbers(name: str, fault: str | None, rnd: random.Random) -> dict:
 
 
 def history_row(name: str, rnd: random.Random) -> dict:
-    n, p = _numbers(name, None, rnd), PROFILES[name]
+    n, p = _numbers(name, None, rnd), profile(name)
     return dict(cpu=round(n["cpu"], 1), mem=round(n["mem"], 1), disk=round(n["disk"], 1), rx=n["rx"], tx=n["tx"],
                 load=n["cpu"] / 100, procs=n["procs"], disks={"/": round(n["disk"], 1)})
 
 
 def names(name: str) -> list[str]:
-    return [a[0] for a in PROFILES[name]["apps"]] + ["systemd", "cron", "bash", "dbus-daemon"]
+    return [a[0] for a in profile(name)["apps"]] + ["systemd", "cron", "bash", "dbus-daemon"]
 
 
 def _extra(server) -> tuple | None:
     """The process behind the simulated problem: name, user, command, cpu, memory."""
-    p = PROFILES[server.name]
+    p = profile(server.name)
     return {
         "cpu": ("python3", "app", "python3 /opt/reports/export_report.py --all", p["cores"] * 74.0, 3.1),
         "memory": ("java", "app", "java -jar /opt/import/import-worker.jar", 14.0, 47.5),
@@ -54,7 +59,7 @@ def _extra(server) -> tuple | None:
 
 
 def agent_output(server) -> str:
-    p, rnd, kind = PROFILES[server.name], random.Random(), (server.fault or {}).get("kind")
+    p, rnd, kind = profile(server.name), random.Random(), (server.fault or {}).get("kind")
     n = _numbers(server.name, kind, rnd)
     mem_kb, disk_kb = p["mem"] * 1024**2, p["disk"][0] * 1024**2
     used = int(disk_kb * n["disk"] / 100)
@@ -78,7 +83,7 @@ def investigate_output(server, probes: list[str]) -> str:
     x = _extra(server)
     found = {
         "processes": "PID USER %CPU %MEM COMMAND\n" + (f"9000 {x[1]} {x[3]} {x[4]} {x[2]}" if x else "") + "".join(
-            f"\n{1200 + i} {a[1]} {a[3]} {a[4]} {a[2]}" for i, a in enumerate(PROFILES[server.name]["apps"])),
+            f"\n{1200 + i} {a[1]} {a[3]} {a[4]} {a[2]}" for i, a in enumerate(profile(server.name)["apps"])),
         "errors": {"cpu": "\n".join(f"{t(m)} {server.name} export_report[9000]: ERROR database timeout, retrying immediately (attempt {9120 - m * 611})" for m in (12, 8, 4, 1)),
                    "memory": f"{t(6)} {server.name} import-worker[9000]: WARN heap usage above 90%, batch size 500000 rows",
                    "disk": f"{t(9)} {server.name} app-logger[9000]: warning: log level is DEBUG, rotation is disabled",
