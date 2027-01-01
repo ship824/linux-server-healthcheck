@@ -111,7 +111,13 @@ export default function Home({ data, reload, onAdd }) {
           Still learning what is normal for {learning.map((s) => `${s.name} (${s.learning.have} of ${s.learning.need} checks)`).join(", ")}. Until then, only clear problems such as a nearly full disk are reported.
         </p>
       )}
-      {demo.length > 0 ? <Practice servers={demo} reload={reload} /> : null}
+      {demo.length > 0 ? <Practice servers={demo} reload={reload} /> : (
+        <section className="practice">
+          <h2>Try it on a practice server</h2>
+          <p>Add pretend servers to cause problems safely. Your own servers are not affected.</p>
+          <div className="line"><ActionButton busy="Setting them up…" run={addPractice}>Add practice servers</ActionButton></div>
+        </section>
+      )}
     </>
   );
 }
