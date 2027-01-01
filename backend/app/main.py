@@ -236,29 +236,12 @@ def remove_demo():
         db.commit()
 
 
-def _practice_copy(db, source: Server) -> Server:
-    """The practice server that stands in for one of your own, created the first time it is needed."""
-    name = f"{source.name[:69]} (practice)"
-    copy = db.scalar(select(Server).where(Server.name == name))
-    if not copy:
-        copy = Server(name=name, kind="demo", host="simulated", username="")
-        db.add(copy)
-        db.commit()
-    if copy.kind != "demo":
-        raise HTTPException(409, f"Rename your server “{name}” first, because that name is needed for the practice copy.")
-    return copy
-
-
 @app.post("/api/servers/{server_id}/fault")
 def simulate(server_id: int, body: FaultIn):
-    with Session() as db:
-        server = _find(db, server_id)
-        if server.kind != "demo":  # your own server is never touched: the problem happens on its practice copy
-            if not body.kind:
-                raise HTTPException(400, "Your own servers have no pretend problems to fix.")
-            server_id = _practice_copy(db, server).id
     with monitor.lock(server_id), Session() as db:  # wait for a running check to finish first
         server = _find(db, server_id)
+        if server.kind != "demo":
+            raise HTTPException(400, "Problems can only be simulated on practice servers.")
         server.fault = {"kind": body.kind} if body.kind else None
         monitor.reset_demo(db, server)
         db.commit()
