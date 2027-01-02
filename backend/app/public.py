@@ -29,6 +29,7 @@ visitor: ContextVar[str] = ContextVar("visitor", default="")
 _seen: dict[str, float] = {}
 _actions: dict[str, deque] = {}
 _guard = threading.Lock()
+_swept = False  # whether the database has been looked at since the app started
 
 
 def identify(request: Request) -> tuple[str, bool]:
@@ -81,8 +82,21 @@ def make_room() -> None:
         raise HTTPException(503, "The demo is busy. Please try again in a few minutes.")
 
 
+def resting() -> bool:
+    """Demo mode: True when no visitor needs a check or a clean-up.
+
+    The scheduled check then leaves the database alone, so a database that sleeps when unused can
+    sleep even if something keeps visiting the app to stop it sleeping.
+    """
+    if not DEMO or not _swept:
+        return False
+    now = time.monotonic()
+    return not any(now - at < ACTIVE_SECONDS or now - at > IDLE_SECONDS for at in list(_seen.values()))
+
+
 def to_check(servers: list[Server]) -> list[int]:
     """Which servers the scheduled check should look at. In demo mode this also removes idle visitors."""
+    global _swept
     if not DEMO:
         return [s.id for s in servers]
     now, keep, idle = time.monotonic(), [], []
@@ -103,4 +117,5 @@ def to_check(servers: list[Server]) -> list[int]:
     for who in [w for w, at in list(_seen.items()) if now - at > IDLE_SECONDS]:
         _seen.pop(who, None)
         _actions.pop(who, None)
+    _swept = True
     return keep

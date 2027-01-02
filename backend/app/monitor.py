@@ -128,6 +128,9 @@ def _loop() -> None:
     last_clean = 0.0
     while True:
         begun = time.monotonic()
+        if public.resting():
+            time.sleep(INTERVAL)
+            continue
         try:
             check_all()
             if begun - last_clean > 3600:
