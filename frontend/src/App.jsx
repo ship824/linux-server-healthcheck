@@ -29,8 +29,8 @@ export default function App() {
           Server Health Agent
         </a>
         <nav>
-          {data && <a href={data.grafana_url} target="_blank" rel="noreferrer">Charts in Grafana</a>}
-          <button type="button" className="quiet" onClick={() => setDialog({ kind: "settings" })}>Settings</button>
+          {data?.grafana_url && <a href={data.grafana_url} target="_blank" rel="noreferrer">Charts in Grafana</a>}
+          {data && !data.demo && <button type="button" className="quiet" onClick={() => setDialog({ kind: "settings" })}>Settings</button>}
         </nav>
       </header>
       {error && <p className="banner" role="alert">{error}{data?.servers.length ? " The readings below may be out of date." : ""}</p>}
