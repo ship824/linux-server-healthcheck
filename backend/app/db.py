@@ -1,6 +1,7 @@
 """PostgreSQL tables, and encryption for the login details stored in them."""
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://health:health@localhost:5432/health")
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
+
+# Hosting services give addresses that start with postgres:// or postgresql://
+DATABASE_URL = re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", DATABASE_URL)
 
 engine = create_engine(DATABASE_URL, pool_size=20, max_overflow=20, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
