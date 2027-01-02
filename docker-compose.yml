@@ -11,6 +11,7 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       GRAFANA_URL: http://localhost:${GRAFANA_PORT:-3000}/d/servers
       CHECK_EVERY_SECONDS: ${CHECK_EVERY_SECONDS:-60}
+      DEMO_MODE: ${DEMO_MODE:-false}
     volumes: ["app-data:/data"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:

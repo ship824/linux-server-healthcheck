@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from sqlalchemy import delete, select
 
-from . import anomaly, collector, demo
+from . import anomaly, collector, demo, public
 from .db import Anomaly, KnownProcess, Sample, Server, Session, get_settings, now
 
 log = logging.getLogger("monitor")
@@ -115,9 +115,11 @@ def check(server_id: int, investigate: bool = True) -> bool:
     return True
 
 
-def check_all() -> int:
-    with Session() as db:
-        ids = db.scalars(select(Server.id)).all()
+def check_all(ids: list[int] | None = None) -> int:
+    """Check the given servers, or every server that is due."""
+    if ids is None:
+        with Session() as db:
+            ids = public.to_check(db.scalars(select(Server)).all())
     list(_pool.map(check, ids))
     return len(ids)
 
@@ -146,23 +148,27 @@ def reset_demo(db, server: Server) -> None:
     """Give a practice server three fresh hours of ordinary history, so that learned detection works however old it is."""
     db.execute(delete(Sample).where(Sample.server_id == server.id))
     db.execute(delete(KnownProcess).where(KnownProcess.server_id == server.id))
-    rnd = random.Random(server.name)
-    db.add_all(Sample(server_id=server.id, at=now() - timedelta(minutes=180 - i), **demo.history_row(server.name, rnd)) for i in range(180))
-    db.add_all(KnownProcess(server_id=server.id, name=n) for n in demo.names(server.name))
+    rnd = random.Random(public.display_name(server))
+    db.add_all(Sample(server_id=server.id, at=now() - timedelta(minutes=180 - i), **demo.history_row(public.display_name(server), rnd)) for i in range(180))
+    db.add_all(KnownProcess(server_id=server.id, name=n) for n in demo.names(public.display_name(server)))
     for a in db.scalars(select(Anomaly).where(Anomaly.server_id == server.id, Anomaly.resolved_at.is_(None))):
         a.resolved_at = now()
     forget(server.id)
 
 
-def add_demo() -> None:
+_adding = threading.Lock()
+
+
+def add_demo(owner: str = "") -> None:
     """Practice servers arrive with three hours of ordinary history, so detection works straight away."""
-    with Session() as db:
+    with _adding, Session() as db:  # two open tabs must not add the same servers twice
         taken = set(db.scalars(select(Server.name)))
         ids = []
         for name in demo.PROFILES:
-            if name in taken:
+            stored = f"{name}~{owner}" if owner else name
+            if stored in taken:
                 continue
-            server = Server(name=name, kind="demo", host="simulated", username="")
+            server = Server(name=stored, kind="demo", host="simulated", username=owner)
             db.add(server)
             db.flush()
             reset_demo(db, server)

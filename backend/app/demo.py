@@ -42,9 +42,13 @@ def names(name: str) -> list[str]:
     return [a[0] for a in PROFILES[name]["apps"]] + ["systemd", "cron", "bash", "dbus-daemon"]
 
 
+def _name(server) -> str:
+    return server.name.split("~")[0]  # in demo mode the stored name also says who owns it
+
+
 def _extra(server) -> tuple | None:
     """The process behind the simulated problem: name, user, command, cpu, memory."""
-    p = PROFILES[server.name]
+    p = PROFILES[_name(server)]
     return {
         "cpu": ("python3", "app", "python3 /opt/reports/export_report.py --all", p["cores"] * 74.0, 3.1),
         "memory": ("java", "app", "java -jar /opt/import/import-worker.jar", 14.0, 47.5),
@@ -54,19 +58,19 @@ def _extra(server) -> tuple | None:
 
 
 def agent_output(server) -> str:
-    p, rnd, kind = PROFILES[server.name], random.Random(), (server.fault or {}).get("kind")
-    n = _numbers(server.name, kind, rnd)
+    p, rnd, kind = PROFILES[_name(server)], random.Random(), (server.fault or {}).get("kind")
+    n = _numbers(_name(server), kind, rnd)
     mem_kb, disk_kb = p["mem"] * 1024**2, p["disk"][0] * 1024**2
     used = int(disk_kb * n["disk"] / 100)
     load = n["cpu"] / 100 * p["cores"]
-    rows = [["host", server.name], ["os", "Ubuntu 24.04 LTS (simulated)"], ["cores", p["cores"]], ["uptime", 86400 * 23 + 4100],
+    rows = [["host", _name(server)], ["os", "Ubuntu 24.04 LTS (simulated)"], ["cores", p["cores"]], ["uptime", 86400 * 23 + 4100],
             ["cpu", f"{n['cpu']:.1f}"], ["iowait", f"{rnd.uniform(0, 1.5):.1f}"], ["net", int(n["rx"]), int(n["tx"])],
             ["load", f"{load:.2f}", f"{load * .9:.2f}", f"{load * .7:.2f}"], ["mem", mem_kb, int(mem_kb * (100 - n["mem"]) / 100)],
             ["swap", 2097152, 2097152 if kind != "memory" else 400000], ["disk", "/", disk_kb, used, disk_kb - used], ["procs", n["procs"], 0]]
     procs = [(9000, *_extra(server), "14:22")] if _extra(server) else []
     procs += [(1200 + i, a[0], a[1], a[2], a[3] * rnd.uniform(.8, 1.2), a[4], "23-01:08:20") for i, a in enumerate(p["apps"])]
     rows += [["proc", pid, user, f"{cpu:.1f}", f"{mem:.1f}", since, name, cmd] for pid, name, user, cmd, cpu, mem, since in procs]
-    rows.append(["names", " ".join(names(server.name) + [x[1] for x in procs])])
+    rows.append(["names", " ".join(names(_name(server)) + [x[1] for x in procs])])
     rows += [["internet", "online"], ["end", "ok"]]
     return "\n".join("\t".join(map(str, r)) for r in rows)
 
@@ -75,16 +79,16 @@ def investigate_output(server, probes: list[str]) -> str:
     from .db import now
     kind = (server.fault or {}).get("kind")
     t = lambda minutes: (now() - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S")
-    x = _extra(server)
+    x, name = _extra(server), _name(server)
     found = {
         "processes": "PID USER %CPU %MEM COMMAND\n" + (f"9000 {x[1]} {x[3]} {x[4]} {x[2]}" if x else "") + "".join(
-            f"\n{1200 + i} {a[1]} {a[3]} {a[4]} {a[2]}" for i, a in enumerate(PROFILES[server.name]["apps"])),
-        "errors": {"cpu": "\n".join(f"{t(m)} {server.name} export_report[9000]: ERROR database timeout, retrying immediately (attempt {9120 - m * 611})" for m in (12, 8, 4, 1)),
-                   "memory": f"{t(6)} {server.name} import-worker[9000]: WARN heap usage above 90%, batch size 500000 rows",
-                   "disk": f"{t(9)} {server.name} app-logger[9000]: warning: log level is DEBUG, rotation is disabled",
-                   "network": "\n".join(f"{t(m)} {server.name} nginx[1200]: [error] limiting requests, client: 203.0.113.44, request: \"GET /search\"" for m in (9, 6, 3, 1))}.get(kind, ""),
-        "kernel": f"{t(3)} {server.name} kernel: Out of memory: Killed process 8871 (java) total-vm:9120044kB" if kind == "memory" else "",
-        "logins": "\n".join(f"{t(40 - m)} {server.name} sshd[88{m}]: Failed password for invalid user admin from 203.0.113.9 port 4{m}122" for m in range(10, 24)) if kind == "process" else "",
+            f"\n{1200 + i} {a[1]} {a[3]} {a[4]} {a[2]}" for i, a in enumerate(PROFILES[name]["apps"])),
+        "errors": {"cpu": "\n".join(f"{t(m)} {name} export_report[9000]: ERROR database timeout, retrying immediately (attempt {9120 - m * 611})" for m in (12, 8, 4, 1)),
+                   "memory": f"{t(6)} {name} import-worker[9000]: WARN heap usage above 90%, batch size 500000 rows",
+                   "disk": f"{t(9)} {name} app-logger[9000]: warning: log level is DEBUG, rotation is disabled",
+                   "network": "\n".join(f"{t(m)} {name} nginx[1200]: [error] limiting requests, client: 203.0.113.44, request: \"GET /search\"" for m in (9, 6, 3, 1))}.get(kind, ""),
+        "kernel": f"{t(3)} {name} kernel: Out of memory: Killed process 8871 (java) total-vm:9120044kB" if kind == "memory" else "",
+        "logins": "\n".join(f"{t(40 - m)} {name} sshd[88{m}]: Failed password for invalid user admin from 203.0.113.9 port 4{m}122" for m in range(10, 24)) if kind == "process" else "",
         "disk": "Largest folders (KB):\n" + ("41230112\t/var/log\n40980004\t/var/log/app\n" if kind == "disk" else "") + "8120000\t/usr\n5100220\t/var/lib\nLarge files changed in the last day (KB):\n" + ("40961220\t/var/log/app/debug.log" if kind == "disk" else ""),
         "network": "Connections per remote address:\n" + ("    912 203.0.113.44\n" if kind == "network" else "") + "     14 10.0.1.12\n      9 10.0.1.15\nConnections per local port:\n    " + ("926 443" if kind == "network" else "21 443"),
         "cron": "", "services": "",

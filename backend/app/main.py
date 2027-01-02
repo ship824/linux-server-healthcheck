@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import agent, anomaly, collector, llm, metrics, monitor
+from . import agent, anomaly, collector, llm, metrics, monitor, public
 from .db import Anomaly, Report, Sample, Server, Session, encrypt, get_settings, init_db, now, save_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -32,7 +32,8 @@ async def lifespan(_):
     yield
 
 
-app = FastAPI(title="Server Health Agent", lifespan=lifespan)
+app = FastAPI(title="Server Health Agent", lifespan=lifespan,
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if public.DEMO else {}))
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
 
@@ -43,6 +44,21 @@ async def same_site_only(request: Request, call_next):
     if request.method not in ("GET", "HEAD") and origin and urlsplit(origin).hostname not in HOSTS:
         return JSONResponse({"detail": "Request from another website refused."}, 403)
     return await call_next(request)
+
+
+if public.DEMO:
+    @app.middleware("http")
+    async def visitors(request: Request, call_next):
+        """Give each visitor their own id, and stop anyone pressing buttons too fast."""
+        who, new = public.identify(request)
+        if request.method not in ("GET", "HEAD") and public.too_busy(who):
+            return JSONResponse({"detail": "Too many actions at once. Wait a minute and try again."}, 429)
+        public.visitor.set(who)
+        response = await call_next(request)
+        if new:
+            secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+            response.set_cookie(public.COOKIE, who, max_age=86400, httponly=True, samesite="lax", secure=secure)
+        return response
 
 
 class ServerIn(BaseModel):
@@ -75,7 +91,7 @@ class SettingsIn(BaseModel):
 
 def _find(db, server_id: int) -> Server:
     server = db.get(Server, server_id)
-    if not server:
+    if not server or not public.mine(server):
         raise HTTPException(404, "This server is no longer in the list.")
     return server
 
@@ -102,7 +118,7 @@ def _summary(db, server: Server) -> dict:
     last = db.scalar(select(Report).where(Report.server_id == server.id).order_by(Report.id.desc()).limit(1))
     d = server.latest or {}
     return {
-        "id": server.id, "name": server.name, "kind": server.kind, "host": server.host, "port": server.port, "username": server.username, "auth": server.auth,
+        "id": server.id, "name": public.display_name(server), "kind": server.kind, "host": server.host, "port": server.port, "username": "" if public.DEMO else server.username, "auth": server.auth,
         "fault": (server.fault or {}).get("kind"), "status": _status(server, problems), "error": server.error, "checked_at": server.checked_at,
         "learning": {"have": learned, "need": anomaly.LEARN_AFTER},
         "readings": {k: d[k] for k in ("cpu", "mem", "disk", "rx", "tx")} if d else None,
@@ -114,15 +130,17 @@ def _summary(db, server: Server) -> dict:
 @app.get("/api/overview")
 def overview():
     with Session() as db:
-        servers = [_summary(db, s) for s in db.scalars(select(Server).order_by(Server.name))]
+        servers = [_summary(db, s) for s in db.scalars(public.only_mine(select(Server)).order_by(Server.name))]
     order = {"critical": 0, "warning": 1, "unreachable": 2, "waiting": 3, "healthy": 4}
     servers.sort(key=lambda s: order[s["status"]])
-    return {"servers": servers, "grafana_url": GRAFANA_URL, "every_seconds": monitor.INTERVAL}
+    return {"servers": servers, "grafana_url": None if public.DEMO else GRAFANA_URL, "every_seconds": monitor.INTERVAL, "demo": public.DEMO}
 
 
 @app.post("/api/check")
 def check_everything():
-    return {"checked": monitor.check_all()}
+    with Session() as db:
+        ids = db.scalars(public.only_mine(select(Server.id))).all()
+    return {"checked": monitor.check_all(ids)}
 
 
 def _save_server(db, server: Server, body: ServerIn) -> None:
@@ -143,6 +161,7 @@ def _save_server(db, server: Server, body: ServerIn) -> None:
 
 @app.post("/api/servers", status_code=201)
 def add_server(body: ServerIn):
+    public.refuse_in_demo()
     if not (body.password if body.auth == "password" else body.key):
         raise HTTPException(400, "Enter the password." if body.auth == "password" else "Paste the private key.")
     with Session() as db, db.no_autoflush:
@@ -157,6 +176,7 @@ def add_server(body: ServerIn):
 
 @app.put("/api/servers/{server_id}")
 def edit_server(server_id: int, body: ServerIn):
+    public.refuse_in_demo()
     with Session() as db, db.no_autoflush:
         server = _find(db, server_id)
         if server.kind == "demo":
@@ -201,6 +221,9 @@ def server_detail(server_id: int, hours: int = 3):
 
 @app.post("/api/servers/{server_id}/check")
 def check_one(server_id: int):
+    if public.DEMO:
+        with Session() as db:
+            _find(db, server_id)
     return {"reached": monitor.check(server_id)}
 
 
@@ -218,20 +241,24 @@ def read_report(report_id: int):
         if not r:
             raise HTTPException(404, "This report no longer exists.")
         server = db.get(Server, r.server_id)
-        return {"id": r.id, "server_id": r.server_id, "server": server.name, "status": r.status, "steps": r.steps, "result": r.result,
+        if not public.mine(server):
+            raise HTTPException(404, "This report no longer exists.")
+        return {"id": r.id, "server_id": r.server_id, "server": public.display_name(server), "status": r.status, "steps": r.steps, "result": r.result,
                 "created_at": r.created_at, "finished_at": r.finished_at}
 
 
 @app.post("/api/demo")
 def add_demo():
-    monitor.add_demo()
+    if public.DEMO:
+        public.make_room()
+    monitor.add_demo(public.visitor.get())
     return {"ok": True}
 
 
 @app.delete("/api/demo", status_code=204)
 def remove_demo():
     with Session() as db:
-        for s in db.scalars(select(Server).where(Server.kind == "demo")):
+        for s in db.scalars(public.only_mine(select(Server).where(Server.kind == "demo"))):
             db.delete(s)
         db.commit()
 
@@ -257,6 +284,7 @@ def read_settings():
 
 @app.put("/api/settings")
 def write_settings(body: SettingsIn):
+    public.refuse_in_demo()
     old = get_settings()
     values = {"provider": body.provider, "auto_investigate": "yes" if body.auto_investigate else "no"}
     if body.provider != "rules":
@@ -286,6 +314,8 @@ def write_settings(body: SettingsIn):
 
 @app.get("/metrics", include_in_schema=False)
 def prometheus():
+    if public.DEMO:
+        raise HTTPException(404, "Not found")
     return Response(metrics.text(), media_type="text/plain; version=0.0.4")
 
 

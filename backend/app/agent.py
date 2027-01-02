@@ -16,8 +16,8 @@ import httpx
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
-from . import collector, llm, monitor, rules
-from .db import Anomaly, Report, Sample, Server, Session, get_settings, now
+from . import collector, llm, monitor, public, rules
+from .db import DEFAULT_SETTINGS, Anomaly, Report, Sample, Server, Session, get_settings, now
 
 log = logging.getLogger("agent")
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
@@ -208,7 +208,9 @@ def _save(report_id: int, **values) -> None:
 def _run(report_id: int, server_id: int) -> None:
     steps, result = [], None
     try:
-        for update in graph.stream({"server_id": server_id, "settings": get_settings()}, stream_mode="updates"):
+        # The online demo always uses the built-in rules, so visitors can never run up an AI bill
+        settings = DEFAULT_SETTINGS if public.DEMO else get_settings()
+        for update in graph.stream({"server_id": server_id, "settings": settings}, stream_mode="updates"):
             for node, out in update.items():
                 steps = steps + [{"title": STEPS[node.removeprefix("find_")], "found": out["found"]}]
                 result = out.get("result", result)
